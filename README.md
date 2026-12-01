@@ -1,6 +1,8 @@
 # RP2040_audio_dsp
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/ru0aog/RP2040_audio_dsp)
+[![Ask DeepWiki](./.github/deepwiki-badge.png)]([https://deepwiki.com](https://deepwiki.com/ru0aog/RP2040_audio_dsp))
+
 
 **Цифровой аудиопроцессор для радиолюбительской аппаратуры на базе RP2040.**
 
