@@ -217,8 +217,9 @@ class Panel(tk.Tk):
         self._auto_reconnect = True   # автопоиск платы после обрыва    
         self._reconnect_id = None     # after-id тикера переподключения    
         self._last_port = None        # последний рабочий порт    
-        self._last_rx = 0.0           # время последней строки от платы      
-        self._wd_probe = False        # watchdog: "version" уже послан        
+        self._last_rx = 0.0           # время последней строки от платы        
+        self._wd_probe = False        # watchdog: "version" уже послан          
+        self._seen_rx = False         # от этого порта хоть раз пришла строка        
         self._last_version = None     # последняя показанная строка "# version:"    
         self._audio_was_on = False    # монитор был включён до обрыва — вернуть после реконнекта      
         self._audio_retry = 0         # осталось попыток рестарта монитора (UAC поднимается с задержкой)    
@@ -264,8 +265,9 @@ class Panel(tk.Tk):
         self.paned.pack(fill="both", expand=True)    
         self._build_table()    
         self._build_bottom()      
-        self.after(50, self._poll_rx)          
-        self.after(400, self._auto_start)   # автовыбор порта/микрофона + старт      
+        self.after(50, self._poll_rx)            
+        self.after(1000, self._watchdog)    # детект мёртвого хэндла порта    
+        self.after(400, self._auto_start)   # автовыбор порта/микрофона + старт        
   
     # --- layout -------------------------------------------------------------  
     def _build_top(self):  
@@ -471,8 +473,9 @@ class Panel(tk.Tk):
             self._schedule_reconnect()    
             return    
         self._last_port = port      
-        self._last_rx = time.monotonic()   # новый порт — отсчёт тишины заново      
-        self._wd_probe = False      
+        self._last_rx = time.monotonic()   # новый порт — отсчёт тишины заново        
+        self._wd_probe = False        
+        self._seen_rx = False        
         self._dump_retries = 0             # новый порт — повторы дампа заново    
         self.port_var.set(port)  
         self.port_cb["values"] = self._ports()  
@@ -1316,8 +1319,9 @@ class Panel(tk.Tk):
         except Exception as ex:      
             messagebox.showerror("Порт", str(ex))      
             return      
-        self._last_rx = time.monotonic()   # отсчёт тишины — с момента открытия      
-        self._wd_probe = False      
+        self._last_rx = time.monotonic()   # отсчёт тишины — с момента открытия        
+        self._wd_probe = False        
+        self._seen_rx = False              # watchdog armed только после первой строки        
         self._dump_retries = 0             # новый порт — повторы дампа заново    
         self.btn_conn["text"] = "Отключить"    
         self.status_var.set(f"{port}: handshake…")  
@@ -1382,16 +1386,30 @@ class Panel(tk.Tk):
             pass  
         self.after(50, self._poll_rx)  
 
-    def _watchdog(self):    
-        # ОТКЛЮЧЁН: периодические пробы "version" засоряли лог.    
-        # Обрыв порта ловится _reader -> "__disconnected__" -> _on_disconnect.    
-        # Если понадобится детект зависшей платы с живым портом — вернуть    
-        # тикер с интервалом 30-60 с вместо 5 с.    
-        pass    
+    def _watchdog(self):      
+        # Мёртвый хэндл: плата ребутнулась (запись банков после nuke и т.п.),      
+        # а порт не выдал ошибку — read возвращает пусто бесконечно,      
+        # "__disconnected__" не приходит. Пока панель держит хэндл,      
+        # Windows не отдаёт устройство плате — энумерация не проходит.      
+        # Схема: тишина >3 с -> проба "version"; ещё 2 с тишины ->      
+        # закрыть порт (освободить устройство) и уйти в автопоиск.      
+        # Armed только после первой строки от порта (_seen_rx) — иначе      
+        # проба уйдёт в плату, которая ещё грузится, и мы закроем      
+        # здоровый, но медленный коннект.      
+        if self.w.ser and self._seen_rx:      
+            silent = time.monotonic() - self._last_rx      
+            if not self._wd_probe and silent > 3.0:      
+                self._wd_probe = True      
+                self.w.send("version")          # проба; ответ сбросит _wd_probe      
+            elif self._wd_probe and silent > 5.0:      
+                self._log("# watchdog: плата молчит — освобождаю порт")      
+                self._on_disconnect()           # close + автопоиск      
+        self.after(1000, self._watchdog)      
 
-    def _on_line(self, line):      
-        self._last_rx = time.monotonic()      
-        self._wd_probe = False      
+    def _on_line(self, line):        
+        self._last_rx = time.monotonic()        
+        self._wd_probe = False        
+        self._seen_rx = True        
         # Повторные "# version:" (пробы watchdog/поллинг) — в лог не пишем,    
         # но строка ниже всё равно доходит до парсера схемы.    
         if line.startswith("# version:"):    
