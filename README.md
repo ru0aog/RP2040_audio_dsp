@@ -2,6 +2,8 @@
 
 [Документация проекта на DeepWiki](https://deepwiki.com/ru0aog/RP2040_audio_dsp)
 
+<a href="https://deepwiki.com/ru0aog/RP2040_audio_dsp"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
+
 **Цифровой аудиопроцессор для радиолюбительской аппаратуры на базе RP2040.**
 
 **Чистый приём. Разборчивый SSB. Телеграф и цифровые режимы. Запись и управление через USB.**
