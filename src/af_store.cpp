@@ -635,7 +635,7 @@ void af_store_fill_defaults(af_bank_t b[AF_STORE_BANKS]) {
         // RX — из af_config.h      
         b[i].lo_hz = 300;  b[i].hi_hz = 3000;      
         b[i].cw_on = 0;  b[i].cw_f0 = 700;  b[i].cw_bw = 150;  b[i].cw_noise = 0;          
-        b[i].cwdec_on = 1;  b[i].cw_wpm = 20;  b[i].cw_sql_x100 = 25;    
+        b[i].cwdec_on = 0;  b[i].cw_wpm = 20;  b[i].cw_sql_x100 = 25;    
         b[i].rtty_on = 0;  b[i].rtty_scan = 1;  b[i].rtty_rsid = 1;  
         b[i].rtty_rev = 0; b[i].rtty_ctr = 0;   b[i].rtty_sql_x100 = 15;    
         b[i].rtty_dbg = 0;   // диагностика выключена по умолчанию    
@@ -757,7 +757,7 @@ void af_store_fill_defaults(af_bank_t b[AF_STORE_BANKS]) {
     b[4].lo_hz = 300;  b[4].hi_hz = 900;    // 5: резерв узкая          
     b[5].lo_hz = 300;  b[5].hi_hz = 3000;   // 6: AM, АРУ off          
     b[5].agc_on = 0;   b[5].gain_pct = 384;          
-    b[6].lo_hz = 200;  b[6].hi_hz = 3500;   // 7: резерв          
+    b[6].lo_hz = 0;    b[6].hi_hz = 7532;   // 7: резерв          
   
     // Варианты RX-эмфазиса (dynamic presence EQ) — для прослушивания речи.  
     // Поля: rx_pres_on, rx_presmax (дБx10, кламп 0..60),  
@@ -772,7 +772,17 @@ void af_store_fill_defaults(af_bank_t b[AF_STORE_BANKS]) {
     b[1].rx_pres_on   = 1;  
     b[1].rx_presmax   = 30;  
     b[1].rx_pres_freq = 1200;  
-    b[1].rx_pres_q    = 60;  
+    b[1].rx_pres_q    = 60;
+    // RX EQ: +24 дБ НЧ-полка — B-петля АРУ (boost_est) сама дожимает gain,  
+    // насыщения rx_soft_clip в установившемся режиме нет.  
+    b[1].rxeq_on    = 0;  
+    b[1].rxeq_lo_db = 0;
+    b[1].rxeq_mid_db = 0;
+    b[1].rxeq_hi_db = 200; 
+    // Пост-фильтр на выходе: финальная полоса 100..3100 под динамик.  
+    b[1].band2_on = 1;  
+    b[1].lo2_hz   = 300;
+    b[1].hi2_hz   = 2200;
     // 3: плоский тракт — эмфазис выключен (эталон «как есть»,  
     //    широкая полоса 100..4000). Поля остаются дефолтными.  
     b[2].rx_pres_on   = 0;  
@@ -787,7 +797,7 @@ void af_store_fill_defaults(af_bank_t b[AF_STORE_BANKS]) {
     // горячий ref + высокий потолок — реальный gain держит пиковый кламп  
     // lim_ceil/(pk·B), клипов нет. gain=5 — ручной на случай agc off.  
     b[0].agc_ref         = 28000;  
-    b[0].agc_max_x100    = 60000;    // x600 — потолок держит пиковый кламп  
+    b[0].agc_max_x100    = 30000;    // x300 — потолок держит пиковый кламп  
     b[0].cw_agc_max_x100 = 20000;    // x200  
     b[0].agc_min_x100    = 25;       // x0.25  
     b[0].lim_ceil        = 30000;  
@@ -796,14 +806,13 @@ void af_store_fill_defaults(af_bank_t b[AF_STORE_BANKS]) {
     // насыщения rx_soft_clip в установившемся режиме нет.  
     b[0].rxeq_on    = 0;  
     b[0].rxeq_lo_db = 0;
+    b[0].rxeq_mid_db = 0;
+    b[0].rxeq_hi_db = 200; 
+
     // RX shelf/exciter — выключены (дефолт rx_shelf_db=30 заменяем на 0).  
     b[0].rx_shelf_db = 30;  
     b[0].rx_exc_on   = 0;  
     b[0].rx_exc_mix  = 50;           // 50% (новая семантика — проценты)
-    // Пост-фильтр на выходе: финальная полоса 100..3100 под динамик.  
-    b[0].band2_on = 1;  
-    b[0].lo2_hz   = 300;  
-    b[0].hi2_hz   = 2400;  
 }            
   
 // Записать дефолтные банки — вызывается из af_store_poll при пустом секторе.    
