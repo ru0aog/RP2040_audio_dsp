@@ -545,12 +545,14 @@ void af_oled_poll(void) {
         memset(oled_lines[0], ' ', AF_OLED_COLS);          
         oled_lines[0][AF_OLED_COLS] = '\0';          
         uint8_t col = 0;          
-        struct { const char* txt; bool on; } seg[] = {              
-            { tx ? "\x8F\x90\x84" : "\x8F\x90\x8C", true },  // ПРД/ПРМ — одна позиция      
-            { "NR",           af_dsp_nr_on()    },              
-            { "NT",           af_dsp_notch_on() },              
-            { "NB",           af_dsp_nb_on()    },              
-        };              
+        struct { const char* txt; bool on; } seg[] = {                
+            { tx ? "\x8F\x90\x84" : "\x8F\x90\x8C", true },  // ПРД/ПРМ — одна позиция        
+            // RX: NR/NT/NB. TX: эти блоки неактивны — вместо них гейт,        
+            // компрессор и клиппер TX-тракта (те же позиции).        
+            { tx ? "GT" : "NR", tx ? af_tx_gate_on()   : af_dsp_nr_on()    },        
+            { tx ? "CP" : "NT", tx ? af_tx_comp_on()   : af_dsp_notch_on() },        
+            { tx ? "CL" : "NB", tx ? af_tx_softclip()  : af_dsp_nb_on()    },        
+        };                
         for (uint8_t i = 0; i < sizeof(seg)/sizeof(seg[0]); i++) {              
             if (seg[i].on) {              
                 for (const char* p = seg[i].txt; *p && col < AF_OLED_COLS; p++)              
@@ -565,11 +567,16 @@ void af_oled_poll(void) {
         // РРУ — параметр gain. Оба статичны: живое усиление не показываем,          
         // чтобы не гонять I2C и не плодить «хвосты» цифр при перерисовке.          
         {                  
-            float g = af_dsp_gain();            
-            if (af_dsp_agc_on())            
-                // agc max хранится как множитель (600 = x600) — показываем как есть,    
-                // без *100: иначе 600*100=60000 обрезается шириной строки до "6000".    
-                g = af_dsp_cw_on() ? af_dsp_cw_agcmax() : af_dsp_agcmax();                
+            float g = af_dsp_gain();              
+            if (af_dsp_agc_on()) {            
+                if (tx)    
+                    // TX-АРУ: потолок в x10 (200 = 20x) — показываем множитель.    
+                    g = (float)af_tx_agcmax() / 10.0f;    
+                else    
+                    // RX agc max хранится как множитель (600 = x600) — как есть,    
+                    // без *100: иначе 600*100=60000 обрезается до "6000".    
+                    g = af_dsp_cw_on() ? af_dsp_cw_agcmax() : af_dsp_agcmax();    
+            }                            
             char gbuf[12];                  
             snprintf(gbuf, sizeof(gbuf), "\x80\x90\x93:%u",   // АРУ:N          
                      (unsigned)(g + 0.5f));                  

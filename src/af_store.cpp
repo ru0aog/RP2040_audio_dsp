@@ -788,7 +788,7 @@ void af_store_fill_defaults(af_bank_t b[AF_STORE_BANKS]) {
     b[2].rx_pres_on   = 0;  
     // 7: узкий резкий пик +6 дБ на 3 кГц, Q=3.0 — тест разборчивости,    
     //    подчёркивает «с»/«ш», может звучать резко.    
-    b[6].rx_pres_on   = 1;    
+    b[6].rx_pres_on   = 0;    
     b[6].rx_presmax   = 60;    
     b[6].rx_pres_freq = 3000;    
     b[6].rx_pres_q    = 300;         
