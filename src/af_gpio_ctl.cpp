@@ -401,33 +401,31 @@ static void key_tx_off(void) {
     Serial.println("[KEY] tx off (tail pending)");        
 }        
   
-// Ямбик: выбор следующего элемента по памяти педалей    
-static void key_iambic_poll(void) {      
-    if (dit_lvl)  dit_mem = true;      
-    if (dah_lvl)  dah_mem = true;      
-    
-    if (!key_tx) {      
-        if (dit_mem || dah_mem) key_tx_on();   // первый элемент -> TX+PTT+manual    
-        if (!key_tx) return;                   // PTT занят / посылка идёт    
+// Ямбик без памяти педалей: элемент повторяется только пока педаль нажата.  
+// Нажатие внутри элемента НЕ запоминается — это убирает двойные элементы  
+// (хвост уровня после feed перевзводил память и давал лишний элемент).  
+// Цена: короткое касание внутри элемента не даст следующего — как у  
+// простых ключей без памяти. Режимы A/B работают одинаково.  
+static void key_iambic_poll(void) {        
+    if (!key_tx) {        
+        if (dit_lvl || dah_lvl) key_tx_on();   // первый элемент -> TX+PTT+manual      
+        if (!key_tx) return;                   // PTT занят / посылка идёт      
+    }        
+      
+    if (cwtx_el_rem_free()) {     
+        bool dash;      
+        if (dit_lvl && dah_lvl)      // обе нажаты — чередуем      
+            dash = !key_last_dash;      
+        else if (dit_lvl)  dash = false;      
+        else if (dah_lvl)  dash = true;      
+        else {        
+            key_tx_off();   // педали отпущены — конец передачи; хвост доиграет    
+            return;         // cwtx_manual_end, PTT отпустит добиватель    
+        }        
+        if (cwtx_manual_feed(dash))      
+            key_last_dash = dash;      
     }      
-    
-    if (cwtx_el_rem_free()) {   
-        bool dash;    
-        if (dit_mem && dah_mem)      // обе — чередуем: даём противоположную    
-            dash = !key_last_dash;   // key_last_dash — последний сыгранный    
-        else if (dit_mem)  dash = false;    
-        else if (dah_mem)  dash = true;    
-        else {      
-            key_tx_off();   // педали отпущены — конец передачи; хвост доиграет  
-            return;         // cwtx_manual_end, PTT отпустит добиватель  
-        }      
-        if (cwtx_manual_feed(dash)) {    
-            key_last_dash = dash;    
-            if (key_mode == KEY_IAMBIC_A) { dit_mem = dah_mem = false; }    
-            else { if (dash) dah_mem = false; else dit_mem = false; } // Mode B    
-        }    
-    }    
-}    
+}      
 
 // --- Ручка полосы: чтение ADC3 раз в AF_BWPOT_PERIOD_MS, EMA 1/8,    
 // сетка 5 Гц, ресинхронизация applied<->DSP после load/CLI с перевзводом.    
