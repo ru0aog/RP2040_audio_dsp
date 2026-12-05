@@ -96,8 +96,10 @@ static uint8_t  bank_code   = 0; // текущий применённый код
 static bool     bwpot_on      = AF_BWPOT_ON_DEFAULT;      
 static uint32_t bwpot_next_ms = 0;      // время следующего чтения      
 static uint16_t bwpot_ema     = 0xFFFF; // EMA отсчёта, 0xFFFF = не инициализир.      
-static uint16_t bwpot_last    = 0xFFFF; // последнее применённое значение        
-static bool     bwpot_armed   = false;  // ручка сдвинулась от стартового положения        
+static uint16_t bwpot_last    = 0xFFFF; // последнее применённое значение          
+static uint32_t bwpot_lo_applied = 0;   // последняя применённая полоса (для шага 2 Гц)      
+static uint32_t bwpot_hi_applied = 0;    
+static bool     bwpot_armed   = false;  // ручка сдвинулась от стартового положения            
 static bool     bwpot_below   = false;  // полоса ниже порога AF_BWPOT_CW_HZ (фронт)        
 static bool     bwpot_cw      = false;  // CW включён именно ручкой (чужой не трогаем)        
 static uint8_t  last_bank   = 1; // последний загруженный банк 1..7 (для af_rec)      
@@ -453,17 +455,27 @@ static void bwpot_poll(void) {
         Serial.println("[GPIO] bwpot: engaged");  
     }  
       
-    if ((uint16_t)abs((int)bwpot_ema - (int)bwpot_last) < AF_BWPOT_HYST)      
-        return;                                   // джиттер — не пересчитываем      
-    bwpot_last = bwpot_ema;      
+    // Сужение к центру: lo растёт от AF_FIR_LO_HZ_DEFAULT к центру-40,        
+    // hi падает от AF_FIR_HI_HZ_DEFAULT к центру+40 (минимум 80 Гц).        
+    const uint32_t ctr = AF_BWPOT_CENTER_HZ;          
+    uint32_t lo  = AF_FIR_LO_HZ_DEFAULT          
+        + (uint32_t)(((uint64_t)(ctr - 40u - AF_FIR_LO_HZ_DEFAULT) * bwpot_ema) / 4095u);          
+    uint32_t hi  = AF_FIR_HI_HZ_DEFAULT            
+        - (uint32_t)(((uint64_t)(AF_FIR_HI_HZ_DEFAULT - (ctr + 40u)) * bwpot_ema) / 4095u);                 
     
-    // Сужение к центру: lo растёт от AF_FIR_LO_HZ_DEFAULT к центру-40,      
-    // hi падает от AF_FIR_HI_HZ_DEFAULT к центру+40 (минимум 80 Гц).      
-    const uint32_t ctr = AF_BWPOT_CENTER_HZ;      
-    const uint32_t lo  = AF_FIR_LO_HZ_DEFAULT      
-        + (uint32_t)(((uint64_t)(ctr - 40u - AF_FIR_LO_HZ_DEFAULT) * bwpot_ema) / 4095u);      
-    const uint32_t hi  = AF_FIR_HI_HZ_DEFAULT        
-        - (uint32_t)(((uint64_t)(AF_FIR_HI_HZ_DEFAULT - (ctr + 40u)) * bwpot_ema) / 4095u);             
+    // Округление границ до 2 Гц — чистые значения в пушах, панели и OLED.          
+    // Округление к ближайшему (+1), не вниз — без смещения.          
+    lo = (lo + 1u) / 2u * 2u;            
+    hi = (hi + 1u) / 2u * 2u;                     
+    
+    // Гистерезис по ПОЛОСЕ, не по EMA: применяем, только если хотя бы          
+    // один край сдвинулся на шаг округления (2 Гц). EMA-гистерезис давал          
+    // шаг ~19 Гц на край — отсюда скачки по 10+ Гц вместо 5.          
+    if (lo == bwpot_lo_applied && hi == bwpot_hi_applied)        
+        return;                                   // полоса не изменилась        
+    bwpot_lo_applied = lo;        
+    bwpot_hi_applied = hi;        
+    bwpot_last = bwpot_ema;        
   
     // --- Авто-CW: полоса сузилась к AF_BWPOT_CW_HZ -> телеграфный фильтр.    
     // Гистерезис AF_BWPOT_CW_HYST от дребезга на границе.    
@@ -521,8 +533,9 @@ static void bwpot_poll(void) {
 // чтобы не было скачка от устаревшего значения.    
 void af_gpio_bwpot_set(bool on) {    
     bwpot_on = on;    
-    if (on) { bwpot_ema = 0xFFFF; bwpot_last = 0xFFFF; bwpot_armed = false;    
-              bwpot_cw = false; bwpot_below = false; }        
+    if (on) { bwpot_ema = 0xFFFF; bwpot_last = 0xFFFF; bwpot_armed = false;      
+              bwpot_cw = false; bwpot_below = false;    
+              bwpot_lo_applied = bwpot_hi_applied = 0; }          
     Serial.printf("[GPIO] bwpot=%s\n", on ? "on" : "off");    
 }    
 bool af_gpio_bwpot_on(void) { return bwpot_on; }    

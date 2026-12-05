@@ -732,19 +732,23 @@ static void cw_design(void) {
 
 
 // Подтяжка FIR под центральную частоту CW: f0 ± 250 Гц.  
-static void cw_band_follow(void) {        
-    // FIR под фактическую полосу CW: f0 ± bw/2 — маркеры спектра        
-    // совпадают с реальной полосой пропускания.        
-    const int32_t half = (int32_t)(cw_bw / 2u);        
-    int32_t lo = (int32_t)cw_f0 - half;        
-    int32_t hi = (int32_t)cw_f0 + half;           
-    if (lo < 50)   lo = 50;      
-    if (hi > 7000) hi = 7000;      
-    af_lo_hz = (uint32_t)lo;      
-    af_hi_hz = (uint32_t)hi;      
-    af_fir_init();  
-    af_fir_init2();   // подчистка следует за band — и в CW тоже  
-}  
+static void cw_band_follow(void) {          
+    // FIR под фактическую полосу CW: f0 ± bw/2 — маркеры спектра          
+    // совпадают с реальной полосой пропускания.          
+    const int32_t half = (int32_t)(cw_bw / 2u);          
+    int32_t lo = (int32_t)cw_f0 - half;          
+    int32_t hi = (int32_t)cw_f0 + half;             
+    if (lo < 50)   lo = 50;        
+    if (hi > 7000) hi = 7000;        
+    // Привязка к сетке 2 Гц — как у ручки BW: при нечётном cw_bw            
+    // (банк, `cw bw` из CLI) маркеры/OLED показывали 488-912.            
+    lo = (lo + 1) / 2 * 2;            
+    hi = (hi + 1) / 2 * 2;            
+    af_lo_hz = (uint32_t)lo;        
+    af_hi_hz = (uint32_t)hi;        
+    af_fir_init();    
+    af_fir_init2();   // подчистка следует за band — и в CW тоже    
+}    
 
 // Состояния y1/y2 — Q19 (int32 с 4 битами дробной части): на узкой полосе  
 // (Q~15-17 при bw 80) квантование int16 давало предельные циклы.  
@@ -1477,10 +1481,12 @@ void af_dsp_set_cw_freq(uint32_t hz) {
     if (cw_on) { cw_band_follow(); cwdec_init((float)cw_f0); }    
 }    
   
-void af_dsp_set_cw_bw(uint32_t hz) {  
-    if (hz < AF_CW_BW_MIN) hz = AF_CW_BW_MIN;  
-    if (hz > AF_CW_BW_MAX) hz = AF_CW_BW_MAX;  
-    cw_bw = hz;  
+void af_dsp_set_cw_bw(uint32_t hz) {    
+    if (hz < AF_CW_BW_MIN) hz = AF_CW_BW_MIN;    
+    if (hz > AF_CW_BW_MAX) hz = AF_CW_BW_MAX;    
+    hz = (hz + 1u) / 2u * 2u;     // сетка 2 Гц: f0 ± bw/2 — целое      
+    if (hz > AF_CW_BW_MAX) hz = AF_CW_BW_MAX;    
+    cw_bw = hz;    
     cw_design();  
     if (cw_on) cw_band_follow();  
 }

@@ -521,11 +521,36 @@ void af_oled_poll(void) {
     bool idle = !af_dsp_tt_busy() && !af_dsp_cwtx_busy()  
              && !af_dsp_rttytx_busy() && !af_dsp_rtty_on();  
   
-    if (idle) {  
-        char big[12];  
-        snprintf(big, sizeof(big), "%lu-%lu",  
-                 (unsigned long)af_dsp_band_lo_hz(),  
-                 (unsigned long)af_dsp_band_hi_hz());  
+    if (idle) {      
+        // Строка 0: метки на фиксированных позициях — горят или погашены.      
+        // Раскладка: "ПРМ NR NT NB АРУ" — погашенная метка = пробелы.      
+        // Кириллица в кодировке буфера (0x80+index):      
+        // П=15 Р=16 М=12 Д=3 Н=13 Т=19 Б=1 А=0 У=20.      
+        memset(oled_lines[0], ' ', AF_OLED_COLS);      
+        oled_lines[0][AF_OLED_COLS] = '\0';      
+        uint8_t col = 0;      
+        struct { const char* txt; bool on; } seg[] = {      
+            { "\x8F\x90\x8C", true  },              // ПРМ — всегда (idle = приём)      
+            { "NR",           af_dsp_nr_on()    },      
+            { "NT",           af_dsp_notch_on() },      
+            { "NB",           af_dsp_nb_on()    },      
+            { "\x80\x90\x94", af_dsp_agc_on()   },  // АРУ      
+            { "\x90\x90\x94", !af_dsp_agc_on()  },  // РРУ — на месте АРУ      
+        };      
+        for (uint8_t i = 0; i < sizeof(seg)/sizeof(seg[0]); i++) {      
+            if (seg[i].on) {      
+                for (const char* p = seg[i].txt; *p && col < AF_OLED_COLS; p++)      
+                    oled_lines[0][col++] = *p;      
+            } else {      
+                col += (uint8_t)strlen(seg[i].txt);   // погашена — пропуск позиции      
+            }      
+            if (col < AF_OLED_COLS) col++;            // пробел между метками      
+        }      
+  
+        char big[12];    
+        snprintf(big, sizeof(big), "%lu-%lu",    
+                 (unsigned long)af_dsp_band_lo_hz(),    
+                 (unsigned long)af_dsp_band_hi_hz());    
         if (!oled_big_mode || strcmp(big, oled_big_prev) != 0 || oled_dirty) {  
             memcpy(oled_big_prev, big, sizeof(big));  
             oled_big_mode = true;  
