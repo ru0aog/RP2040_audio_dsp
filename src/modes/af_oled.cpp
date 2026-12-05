@@ -8,6 +8,7 @@
 #include "tt_gen.h"    // tt_gen_f1_hz/f2_hz — частоты двухтональника в статусе    
 #include "../af_tx.h"   // af_tx_lo_hz/af_tx_hi_hz — полоса TX в big-режиме  
 #include "../af_rec.h"  // af_rec_is_recording/af_rec_pos_samples — ЗАПИСЬ + отсчёт  
+#include "../af_gpio_ctl.h"   // af_gpio_mbcn_on — индикация маяка в статусе  
   
 // ---------------------------------------------------------------------------  
 // Шрифт 5x7, ASCII 0x20..0x7F (классический SSD1306 font, column-major)  
@@ -518,28 +519,30 @@ void af_oled_putc(char c) {                 // скролл-вывод в стр
   
 void af_oled_status(void) {                 // строка 0: режим + полоса + f0    
     if (!oled_ok) return;    
-    char tmp[48];    
-    if (af_dsp_tt_busy()) {  
-        snprintf(tmp, sizeof(tmp), "ПРД TT %lu/%lu",  
-                 (unsigned long)tt_gen_f1_hz(),  
-                 (unsigned long)tt_gen_f2_hz());  
-    } else if (af_dsp_cwtx_busy()) {          
-        snprintf(tmp, sizeof(tmp), "ПРД CW %luHz",          
-                 (unsigned long)cwtx_tone_hz());          
-    } else if (af_dsp_rttytx_busy()) {    
-        snprintf(tmp, sizeof(tmp), "ПРД RTTY %luHz",  
-                 (unsigned long)rttytx_center_hz());  
-    } else if (af_dsp_cw_on()) {       
-        snprintf(tmp, sizeof(tmp), "ПРМ CW %luHz",        
-                 (unsigned long)af_dsp_cw_freq());        
-    } else if (af_dsp_rtty_on()) {          
-        snprintf(tmp, sizeof(tmp), "ПРМ RTTY %dHz",          
-                 (int)((rttydec_f_mark() + rttydec_f_space()) * 0.5f));           
-    } else {         
-        snprintf(tmp, sizeof(tmp), "ПРМ %lu-%lu",    
-                 (unsigned long)af_dsp_band_lo_hz(),    
-                 (unsigned long)af_dsp_band_hi_hz());    
-    }    
+    char tmp[48];      
+    // Маяк (GP7): префикс МАЯК в статусе, текст посылки скроллится как раньше.    
+    const char* pfx = af_gpio_mbcn_on() ? "МАЯК " : "";    
+    if (af_dsp_tt_busy()) {    
+        snprintf(tmp, sizeof(tmp), "%sПРД TT %lu/%lu", pfx,    
+                 (unsigned long)tt_gen_f1_hz(),    
+                 (unsigned long)tt_gen_f2_hz());    
+    } else if (af_dsp_cwtx_busy()) {            
+        snprintf(tmp, sizeof(tmp), "%sПРД CW %luHz", pfx,            
+                 (unsigned long)cwtx_tone_hz());            
+    } else if (af_dsp_rttytx_busy()) {      
+        snprintf(tmp, sizeof(tmp), "%sПРД RTTY %luHz", pfx,    
+                 (unsigned long)rttytx_center_hz());    
+    } else if (af_dsp_cw_on()) {         
+        snprintf(tmp, sizeof(tmp), "%sПРМ CW %luHz", pfx,          
+                 (unsigned long)af_dsp_cw_freq());          
+    } else if (af_dsp_rtty_on()) {            
+        snprintf(tmp, sizeof(tmp), "%sПРМ RTTY %dHz", pfx,            
+                 (int)((rttydec_f_mark() + rttydec_f_space()) * 0.5f));             
+    } else {           
+        snprintf(tmp, sizeof(tmp), "%sПРМ %lu-%lu", pfx,      
+                 (unsigned long)af_dsp_band_lo_hz(),      
+                 (unsigned long)af_dsp_band_hi_hz());      
+    }      
     // Прогоняем через UTF-8 декодер в строку 0 (временно перенаправляем вывод)    
     memset(oled_lines[0], ' ', AF_OLED_COLS);    
     oled_lines[0][AF_OLED_COLS] = '\0';    
