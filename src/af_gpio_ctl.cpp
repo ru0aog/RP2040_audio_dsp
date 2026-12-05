@@ -55,7 +55,8 @@ static gpio_ctl_t ctl_play;      // GP10 — LOW -> воспроизведени
 static gpio_ctl_t ctl_sel[2];    // GP13/GP28 — селектор сообщения, 2 бита (LOW=1)
 
 // ---- Ямбический ключ (GP11=dit, GP12=dah, LOW=нажат) ----    
-#define KEY_DEBOUNCE_MS   5u     // 5 опросов × 10 мс — педаль дребезжит дольше кнопок  
+#define KEY_POLL_MS       1u     // опрос педалей — 1 мс, независимо от GPIO-poll  
+#define KEY_DEBOUNCE_MS   4u     // 4 отсчёта × 1 мс = 4 мс — дребезг педали  
 #define KEY_IAMBIC_A      1    
 #define KEY_IAMBIC_B      2    
   
@@ -63,7 +64,8 @@ static uint8_t  key_mode = 1;        // 0=off, 1=iambic A, 2=iambic B, 3=straigh
 static bool     key_tx = false;      // TX+PTT подняты ключом    
 static bool     dit_mem, dah_mem;    // память педалей на время элемента      
 static bool     key_last_dash;       // последний сыгранный элемент (для чередования)      
-static bool     key_straight_down;   // прямой ключ: текущее состояние    
+static bool     key_straight_down;   // прямой ключ: текущее состояние      
+static uint32_t key_off_ms = 0;      // millis() в key_tx_off — сторож хвоста      
 static uint8_t  dit_db, dah_db;      // счётчики антидребезга    
 static bool     dit_lvl, dah_lvl;    // устойчивые уровни (true=нажато)    
 
@@ -126,10 +128,11 @@ void af_gpio_ptt_tx_off(void);  // forward: определена ниже
 void af_gpio_key_mode(uint8_t m) {    
     if (m > 3) return;    
     if (key_tx) key_tx_off();    
-    key_mode = m;    
-    dit_mem = dah_mem = key_straight_down = false;    
-    dit_db = dah_db = 0;    
-    dit_lvl = dah_lvl = false;    
+    key_mode = m;      
+    dit_mem = dah_mem = key_straight_down = false;      
+    key_last_dash = false;               // первый элемент не зависит от прошлой посылки  
+    dit_db = dah_db = 0;      
+    dit_lvl = dah_lvl = false;      
     Serial.printf("[KEY] mode=%u (0=off 1=iambicA 2=iambicB 3=straight)\n", m);    
 }    
   
@@ -388,14 +391,15 @@ static void key_tx_on(void) {
     Serial.println("[KEY] tx on");      
 }      
   
-static void key_tx_off(void) {      
-    if (!key_tx) return;      
-    key_tx = false;      
-    cwtx_manual_end();               // хвост доиграет, active -> false      
-    // PTT/TX НЕ отпускаем здесь — добиватель в af_gpio_ctl_poll      
-    // отпустит по !af_dsp_cwtx_busy(), когда огибающая доиграет.      
-    Serial.println("[KEY] tx off (tail pending)");      
-}      
+static void key_tx_off(void) {        
+    if (!key_tx) return;        
+    key_tx = false;        
+    key_off_ms = millis();           // сторож: если хвост не доиграет — см. poll  
+    cwtx_manual_end();               // хвост доиграет, active -> false        
+    // PTT/TX НЕ отпускаем здесь — добиватель в af_gpio_ctl_poll        
+    // отпустит по !af_dsp_cwtx_busy(), когда огибающая доиграет.        
+    Serial.println("[KEY] tx off (tail pending)");        
+}        
   
 // Ямбик: выбор следующего элемента по памяти педалей    
 static void key_iambic_poll(void) {      
@@ -413,10 +417,10 @@ static void key_iambic_poll(void) {
             dash = !key_last_dash;   // key_last_dash — последний сыгранный    
         else if (dit_mem)  dash = false;    
         else if (dah_mem)  dash = true;    
-        else {    
-            if (!cwtx_busy()) key_tx_off();   // всё отпущено и доиграно    
-            return;    
-        }    
+        else {      
+            key_tx_off();   // педали отпущены — конец передачи; хвост доиграет  
+            return;         // cwtx_manual_end, PTT отпустит добиватель  
+        }      
         if (cwtx_manual_feed(dash)) {    
             key_last_dash = dash;    
             if (key_mode == KEY_IAMBIC_A) { dit_mem = dah_mem = false; }    
@@ -687,6 +691,32 @@ void af_gpio_vbcn_set(uint32_t period_s) {
     
 bool af_gpio_vbcn_on(void) { return vbcn_on; }    
 
+// Опрос педалей и автомат элементов — 1 мс, независимо от GPIO-poll (10 мс).  
+// Быстрый опрос нужен, чтобы отпускание педали фиксировалось за ~4 мс:  
+// при 10-мс опросе хвост уровня переживал feed и перевзводил память —  
+// отсюда двойные элементы.  
+static uint32_t key_next_ms = 0;  
+  
+void af_gpio_key_poll(void) {  
+    if (key_mode == 0) return;  
+    const uint32_t now = millis();  
+    if ((int32_t)(now - key_next_ms) < 0) return;  
+    key_next_ms = now + KEY_POLL_MS;  
+  
+    key_read(AF_KEY_DIT_PIN, &dit_db, &dit_lvl);  
+    key_read(AF_KEY_DAH_PIN, &dah_db, &dah_lvl);  
+    if (key_mode == 3) {                     // straight key  
+        bool down = dit_lvl || dah_lvl;      // любой контакт = ключ нажат  
+        if (down != key_straight_down) {  
+            key_straight_down = down;  
+            if (down) { key_tx_on(); cwtx_manual_key_down(); }  
+            else      { cwtx_manual_key_up(); }  
+        }  
+        if (!key_straight_down && key_tx && !cwtx_busy()) key_tx_off();  
+    } else {  
+        key_iambic_poll();  
+    }  
+}  
 
 void af_gpio_ctl_poll(void) {    
     const uint32_t now = millis();    
@@ -704,33 +734,31 @@ void af_gpio_ctl_poll(void) {
     poll_pin(&ctl_sel[1]);  
   
     bwpot_poll();   // ручка полосы GP29 — свой период 100 мс внутри    
-  
-    // Ямбический ключ: опрос педалей и автомат элементов      
-    if (key_mode != 0) {    
-        key_read(AF_KEY_DIT_PIN, &dit_db, &dit_lvl);    
-        key_read(AF_KEY_DAH_PIN, &dah_db, &dah_lvl);    
-        if (key_mode == 3) {                     // straight key    
-            bool down = dit_lvl || dah_lvl;      // любой контакт = ключ нажат    
-            if (down != key_straight_down) {    
-                key_straight_down = down;    
-                    if (down) { key_tx_on(); cwtx_manual_key_down(); }      
-                    else      { cwtx_manual_key_up(); }      
+
+    // Сторож ключа: педали отпущены (key_tx=false), но хвост manual-посылки    
+    // не доиграл за 800 мс — cwtx_busy залип. Принудительно добиваем.    
+    // key_off_ms НЕ сбрасываем пока busy — иначе сторож никогда не сработает.    
+    if (!key_tx && key_off_ms != 0) {    
+        if (af_dsp_cwtx_busy()) {    
+            if ((uint32_t)(millis() - key_off_ms) > 800u) {    
+                cwtx_abort();    
+                key_off_ms = 0;    
+                Serial.println("[KEY] watchdog: cwtx tail stuck -> abort");    
             }    
-            if (!key_straight_down && key_tx && !cwtx_busy()) key_tx_off();      
         } else {    
-            key_iambic_poll();    
+            key_off_ms = 0;              // хвост доиграл штатно    
         }    
     }    
-
-    // Добиватель РТТ
-    // Playback/посылка закончилась — отпускаем PTT/TX.  
-    // !mbcn_on: в паузах между посылками маяка PTT держим.  
-    // busy всех трёх передатчиков — чтобы не отпустить PTT посреди посылки.  
-    if (sw_ptt_active && !mbcn_on && !af_rec_is_playing()  
-        && !af_dsp_cwtx_busy() && !af_dsp_rttytx_busy() && !af_dsp_jttytx_busy()) {  
-        af_gpio_ptt_tx_off();  
-        Serial.println("[GPIO] play end -> ptt/tx released");  
-    }  
+  
+    // Добиватель РТТ  
+    // Playback/посылка закончилась — отпускаем PTT/TX.    
+    // !mbcn_on: в паузах между посылками маяка PTT держим.    
+    // busy всех трёх передатчиков — чтобы не отпустить PTT посреди посылки.    
+    if (sw_ptt_active && !mbcn_on && !af_rec_is_playing() && !key_tx      
+        && !af_dsp_cwtx_busy() && !af_dsp_rttytx_busy() && !af_dsp_jttytx_busy()) {      
+        af_gpio_ptt_tx_off();    
+        Serial.println("[GPIO] play end -> ptt/tx released");    
+    }    
     // Запись закончилась по буферу (авто-стоп), а GP9 ещё нажат — тракт в RX      
     if (ctl_rec.stable && !af_rec_is_recording() && !sw_ptt_active && af_dsp_tx_on()) {      
         af_dsp_set_tx(0);      

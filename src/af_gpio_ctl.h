@@ -44,3 +44,4 @@ uint8_t af_gpio_key_mode(void);     // 0=off 1=iambicA 2=iambicB 3=straight
 uint16_t af_capture_read_bwpot(void);   // если не в af_capture.h — см. ниже    
 void     af_gpio_bwpot_set(bool on);    
 bool     af_gpio_bwpot_on(void);    
+void af_gpio_key_poll(void);   // опрос педалей ключа, 1 мс — вызывать каждый loop  

@@ -222,6 +222,7 @@ void loop() {
     af_fm_poll();       // отложенная регенерация SET.TXT (stale-флаг) 
     af_rec_poll();      // магнитофон: контроль записи (авто-стоп по буферу)  
     af_gpio_ctl_poll();      
+    af_gpio_key_poll();   // каждый loop — внутри свой 1-мс гейт  
     af_pwm_poll();      // ×3: заполняем duty-кольцо быстрее, чем один проход loop      
     af_pwm_poll();      
     af_pwm_poll();      
