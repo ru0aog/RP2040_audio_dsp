@@ -400,10 +400,12 @@ void af_store_snapshot(af_bank_t* out) {
     out->txeq_lo_db  = (int16_t)af_tx_txeq(0);    
     out->txeq_mid_db = (int16_t)af_tx_txeq(1);    
     out->txeq_hi_db  = (int16_t)af_tx_txeq(2);    
-    out->txeq_lo_f   = (uint16_t)af_tx_txeqf(0);    
-    out->txeq_mid_f  = (uint16_t)af_tx_txeqf(1);    
-    out->txeq_hi_f   = (uint16_t)af_tx_txeqf(2);    
-}      
+    out->txeq_lo_f   = (uint16_t)af_tx_txeqf(0);      
+    out->txeq_mid_f  = (uint16_t)af_tx_txeqf(1);      
+    out->txeq_hi_f   = (uint16_t)af_tx_txeqf(2);      
+    // Ключ: режим педали (0=off 1=iambicA 2=iambicB 3=straight)    
+    out->key_mode    = af_gpio_key_mode();    
+}        
     
 bool af_store_save(uint8_t idx) {    
     if (idx < 1 || idx > AF_STORE_BANKS) return false;    
@@ -576,11 +578,13 @@ bool af_store_load(uint8_t idx) {
     af_tx_set_txeqf(0, b.txeq_lo_f);    
     af_tx_set_txeqf(1, b.txeq_mid_f);    
     af_tx_set_txeqf(2, b.txeq_hi_f);    
-    af_tx_set_txeq(0, b.txeq_lo_db);    
-    af_tx_set_txeq(1, b.txeq_mid_db);    
-    af_tx_set_txeq(2, b.txeq_hi_db);    
-    return true;      
-}  
+    af_tx_set_txeq(0, b.txeq_lo_db);      
+    af_tx_set_txeq(1, b.txeq_mid_db);      
+    af_tx_set_txeq(2, b.txeq_hi_db);      
+    // Ключ: режим педали — последним, чтобы не зависеть от порядка TX-блоков    
+    af_gpio_key_mode(b.key_mode);    
+    return true;        
+}    
 
 void af_store_write_all(const af_bank_t banks[AF_STORE_BANKS]) {  
     // Читаем текущий сектор, патчим все записи, пишем целиком.  
@@ -635,7 +639,8 @@ void af_store_fill_defaults(af_bank_t b[AF_STORE_BANKS]) {
         // RX — из af_config.h      
         b[i].lo_hz = 300;  b[i].hi_hz = 3000;      
         b[i].cw_on = 0;  b[i].cw_f0 = 700;  b[i].cw_bw = 150;  b[i].cw_noise = 0;          
-        b[i].cwdec_on = 0;  b[i].cw_wpm = 20;  b[i].cw_sql_x100 = 25;    
+        b[i].cwdec_on = 0;  b[i].cw_wpm = 20;  b[i].cw_sql_x100 = 25;      
+        b[i].key_mode = 1;   // ямбик A по умолчанию во всех банках    
         b[i].rtty_on = 0;  b[i].rtty_scan = 1;  b[i].rtty_rsid = 1;  
         b[i].rtty_rev = 0; b[i].rtty_ctr = 0;   b[i].rtty_sql_x100 = 15;    
         b[i].rtty_dbg = 0;   // диагностика выключена по умолчанию    

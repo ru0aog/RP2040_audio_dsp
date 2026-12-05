@@ -23,10 +23,9 @@
 #define AF_CW_MODE_RTTY  2  
 #define AF_CW_MODE_JTTY  3  
     
-#define AF_STORE_VER      15  // было 14: +lo2_hz/hi2_hz/band2_on (пост-фильтр    
-                            // на выходе со своими границами band2).    
-                            // Старые банки невалидны.    
-    
+#define AF_STORE_VER      16  // было 15: +key_mode (режим телеграфного ключа).  
+                            // Старые банки невалидны.  
+
 // Дефолтные слоты при невалидном CW-блоке во flash (чистая плата /    
 // битый crc / смена AF_CW_VER). Демонстрационный набор: все три моды  
 // + пустой слот NULL. Текст пустой строки "" = слот без сообщения.  
@@ -56,7 +55,8 @@ struct af_bank_t {
     uint8_t  cwdec_on;      // CW-декодер (0/1)    
     uint8_t  cw_wpm;        // стартовая скорость декодера, WPM (5..60)    
     uint32_t cw_sql_x100;   // порог сквелча декодера x100 (25 = 0.25, 0 = off)    
-    uint32_t cw_agc_max_x100; // потолок АРУ ТЛГ x100 (5000 = x50.00)    
+    uint32_t cw_agc_max_x100; // потолок АРУ ТЛГ x100 (5000 = x50.00)
+    uint8_t  key_mode;      // режим ключа: 0=off 1=iambicA 2=iambicB 3=straight  
     uint8_t  rtty_on;        // RTTY-декодер (0/1)  
     uint8_t  rtty_scan;      // сканер Гёрцеля (0/1)  
     uint8_t  rtty_rsid;      // захват по RSID (0/1)  

@@ -55,11 +55,11 @@ static gpio_ctl_t ctl_play;      // GP10 — LOW -> воспроизведени
 static gpio_ctl_t ctl_sel[2];    // GP13/GP28 — селектор сообщения, 2 бита (LOW=1)
 
 // ---- Ямбический ключ (GP11=dit, GP12=dah, LOW=нажат) ----    
-#define KEY_DEBOUNCE_MS   2u     // 2 опроса × 10 мс    
+#define KEY_DEBOUNCE_MS   5u     // 5 опросов × 10 мс — педаль дребезжит дольше кнопок  
 #define KEY_IAMBIC_A      1    
 #define KEY_IAMBIC_B      2    
   
-static uint8_t  key_mode = 0;        // 0=off, 1=iambic A, 2=iambic B, 3=straight    
+static uint8_t  key_mode = 1;        // 0=off, 1=iambic A, 2=iambic B, 3=straight    
 static bool     key_tx = false;      // TX+PTT подняты ключом    
 static bool     dit_mem, dah_mem;    // память педалей на время элемента      
 static bool     key_last_dash;       // последний сыгранный элемент (для чередования)      
