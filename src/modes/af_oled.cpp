@@ -6,6 +6,7 @@
 #include "rtty_tx.h"   // rttytx_center_hz — центр RTTY TX в статусе  
 #include "cw_tx.h"     // cwtx_tone_hz — тон CW TX в статусе  
 #include "tt_gen.h"    // tt_gen_f1_hz/f2_hz — частоты двухтональника в статусе    
+#include "../af_tx.h"   // af_tx_lo_hz/af_tx_hi_hz — полоса TX в big-режиме  
   
 // ---------------------------------------------------------------------------  
 // Шрифт 5x7, ASCII 0x20..0x7F (классический SSD1306 font, column-major)  
@@ -353,36 +354,37 @@ static void oled_render(void) {
 // ---------------------------------------------------------------------------  
 // Крупная полоса: 8 символов x 16 px на страницах 1..3, страница 0 — статус.  
 // ---------------------------------------------------------------------------  
-static void oled_render_big(const char* s) {       // s = "100-3100", <= 8 символов  
-    // страница 0 — обычный текстовый рендер строки статуса  
-    oled_cmd(0xB0); oled_cmd(0x00); oled_cmd(0x10);  
-    {  
-        uint8_t buf[AF_OLED_W];  
-        for (uint8_t col = 0; col < AF_OLED_COLS; col++) {  
-            uint8_t c = (uint8_t)oled_lines[0][col];  
-            const uint8_t* g;  
-            if (c >= 0x80 && c < 0x80 + 66)  g = FONT5x7_RU[c - 0x80];  
-            else if (c >= 0x20 && c <= 0x7E) g = FONT5x7[c - 0x20];  
-            else                             g = FONT5x7[0];  
-            for (uint8_t k = 0; k < 5; k++) buf[col * 6 + k] = g[k];  
-            buf[col * 6 + 5] = 0x00;  
-        }  
-        buf[126] = 0; buf[127] = 0;  
-        oled_data(buf, AF_OLED_W);  
-    }  
-    // страницы 1..3 — крупные цифры  
-    for (uint8_t page = 1; page < AF_OLED_ROWS; page++) {  
-        oled_cmd(0xB0 + page); oled_cmd(0x00); oled_cmd(0x10);  
-        uint8_t buf[AF_OLED_W];  
-        for (uint8_t i = 0; i < 8; i++) {  
-            char c = s[i] ? s[i] : ' ';  
-            const uint8_t (*g)[3] = (c == ' ') ? NULL : FONT16x24[font16_idx(c)];  
-            for (uint8_t col = 0; col < 16; col++)  
-                buf[i * 16 + col] = g ? g[col][page - 1] : 0x00;  
-        }  
-        oled_data(buf, AF_OLED_W);  
-    }  
-}  
+// Страница 0 — текстовый рендер строки статуса (128 байт).    
+static void oled_render_page0(void) {    
+    oled_cmd(0xB0); oled_cmd(0x00); oled_cmd(0x10);    
+    uint8_t buf[AF_OLED_W];    
+    for (uint8_t col = 0; col < AF_OLED_COLS; col++) {    
+        uint8_t c = (uint8_t)oled_lines[0][col];    
+        const uint8_t* g;    
+        if (c >= 0x80 && c < 0x80 + 66)  g = FONT5x7_RU[c - 0x80];    
+        else if (c >= 0x20 && c <= 0x7E) g = FONT5x7[c - 0x20];    
+        else                             g = FONT5x7[0];    
+        for (uint8_t k = 0; k < 5; k++) buf[col * 6 + k] = g[k];    
+        buf[col * 6 + 5] = 0x00;    
+    }    
+    buf[126] = 0; buf[127] = 0;    
+    oled_data(buf, AF_OLED_W);    
+}    
+  
+// Страницы 1..3 — крупные цифры полосы (384 байта).    
+static void oled_render_big_pages(const char* s) {  // s = "100-3100", <= 8 символов    
+    for (uint8_t page = 1; page < AF_OLED_ROWS; page++) {    
+        oled_cmd(0xB0 + page); oled_cmd(0x00); oled_cmd(0x10);    
+        uint8_t buf[AF_OLED_W];    
+        for (uint8_t i = 0; i < 8; i++) {    
+            char c = s[i] ? s[i] : ' ';    
+            const uint8_t (*g)[3] = (c == ' ') ? NULL : FONT16x24[font16_idx(c)];    
+            for (uint8_t col = 0; col < 16; col++)    
+                buf[i * 16 + col] = g ? g[col][page - 1] : 0x00;    
+        }    
+        oled_data(buf, AF_OLED_W);    
+    }    
+}    
 
 // ---------------------------------------------------------------------------  
 // API  
@@ -417,9 +419,11 @@ void af_oled_init(void) {
         0xA6,       // normal (не инверсия)  
         0xAF,       // display on  
     };  
-    for (uint8_t i = 0; i < sizeof(init_seq); i++) oled_cmd(init_seq[i]);  
-    af_oled_clear();  
-    af_oled_status();  
+    for (uint8_t i = 0; i < sizeof(init_seq); i++) oled_cmd(init_seq[i]);    
+    memset(oled_status_prev, 0xFF, sizeof(oled_status_prev));  // гарантированный    
+    memset(oled_big_prev,    0xFF, sizeof(oled_big_prev));     // первый рендер    
+    af_oled_clear();    
+    af_oled_status();    
     Serial.printf("# OLED: SSD1306 128x32 @0x%02X ok\n", AF_OLED_ADDR);
 }  
   
@@ -430,7 +434,7 @@ void af_oled_clear(void) {
         oled_lines[r][AF_OLED_COLS] = '\0';  
     }  
     oled_col = 0;  
-    oled_dirty = true;  
+    if (!oled_big_mode) oled_dirty = true;   // в big-режиме clear скролла не виден  
 }  
   
 void af_oled_putc(char c) {                 // скролл-вывод в строки 1..3    
@@ -455,10 +459,13 @@ void af_oled_putc(char c) {                 // скролл-вывод в стр
         memset(oled_lines[3], ' ', AF_OLED_COLS);  
         oled_lines[3][AF_OLED_COLS] = '\0';  
         oled_col = 0;  
-        if (c == '\n') { oled_dirty = true; return; }  
+        // В big-режиме строки 1..3 не отображаются — скролл пишется в буфер,  
+        // но рендер не будим: иначе любая печать (логи, R|-пуши) гоняла бы  
+        // I2C каждые 250 мс — вспышки наводок 4 раза в секунду.  
+        if (c == '\n') { if (!oled_big_mode) oled_dirty = true; return; }  
     }  
     oled_lines[3][oled_col++] = c;  
-    oled_dirty = true;  
+    if (!oled_big_mode) oled_dirty = true;  
 }  
   
 void af_oled_status(void) {                 // строка 0: режим + полоса + f0    
@@ -503,72 +510,114 @@ void af_oled_status(void) {                 // строка 0: режим + по
         } else if (b == 0xD0 || b == 0xD1) { hi = b; continue; }    
         oled_lines[0][col++] = c;      
     }      
-    if (memcmp(oled_lines[0], oled_status_prev, AF_OLED_COLS) != 0) {  // изменилась?  
-        memcpy(oled_status_prev, oled_lines[0], AF_OLED_COLS);  
-        oled_dirty = true;  
-    }  
-}      
-  
-void af_oled_poll(void) {      
-    if (!oled_ok) return;      
-    uint32_t now = millis();      
-    if ((uint32_t)(now - oled_last_ms) < 250u) return;  // ~4 обновления/сек      
-    oled_last_ms = now;      
-    af_oled_status();                     // строка 0 — всегда актуальная      
-  
-    // Idle = нет передачи и нет декодеров RTTY — крупная полоса на весь экран.  
-    // В CW-фильтре band_lo/hi = f0±bw/2 — крупно показываем реальную полосу.  
-    bool idle = !af_dsp_tt_busy() && !af_dsp_cwtx_busy()  
-             && !af_dsp_rttytx_busy() && !af_dsp_rtty_on();  
-  
-    if (idle) {      
-        // Строка 0: метки на фиксированных позициях — горят или погашены.      
-        // Раскладка: "ПРМ NR NT NB АРУ" — погашенная метка = пробелы.      
-        // Кириллица в кодировке буфера (0x80+index):      
-        // П=15 Р=16 М=12 Д=3 Н=13 Т=19 Б=1 А=0 У=20.      
-        memset(oled_lines[0], ' ', AF_OLED_COLS);      
-        oled_lines[0][AF_OLED_COLS] = '\0';      
-        uint8_t col = 0;      
-        struct { const char* txt; bool on; } seg[] = {      
-            { "\x8F\x90\x8C", true  },              // ПРМ — всегда (idle = приём)      
-            { "NR",           af_dsp_nr_on()    },      
-            { "NT",           af_dsp_notch_on() },      
-            { "NB",           af_dsp_nb_on()    },      
-            { "\x80\x90\x94", af_dsp_agc_on()   },  // АРУ      
-            { "\x90\x90\x94", !af_dsp_agc_on()  },  // РРУ — на месте АРУ      
-        };      
-        for (uint8_t i = 0; i < sizeof(seg)/sizeof(seg[0]); i++) {      
-            if (seg[i].on) {      
-                for (const char* p = seg[i].txt; *p && col < AF_OLED_COLS; p++)      
-                    oled_lines[0][col++] = *p;      
-            } else {      
-                col += (uint8_t)strlen(seg[i].txt);   // погашена — пропуск позиции      
-            }      
-            if (col < AF_OLED_COLS) col++;            // пробел между метками      
-        }      
-  
-        char big[12];    
-        snprintf(big, sizeof(big), "%lu-%lu",    
-                 (unsigned long)af_dsp_band_lo_hz(),    
-                 (unsigned long)af_dsp_band_hi_hz());    
-        if (!oled_big_mode || strcmp(big, oled_big_prev) != 0 || oled_dirty) {  
-            memcpy(oled_big_prev, big, sizeof(big));  
-            oled_big_mode = true;  
-            oled_dirty = false;  
-            oled_render_big(big);  
+        // Сравниваем только флаговую часть (ПРМ NR NT NB АРУ: = 17 колонок).  
+        // Цифры gain пишутся в буфер, но не вызывают рендер — I2C-трафик  
+        // (и наводки на вход) идут только при смене меток/полосы.  
+        if (memcmp(oled_lines[0], oled_status_prev, 17) != 0) {  
+            memcpy(oled_status_prev, oled_lines[0], AF_OLED_COLS);  
+            oled_dirty = true;  
         }  
-        return;  
-    }  
-  
-    if (oled_big_mode) {                  // выход из big — принудительный рендер  
-        oled_big_mode = false;  
-        oled_big_prev[0] = '\0';  
-        oled_dirty = true;  
-    }  
-    if (!oled_dirty) return;              // (status сам ставит dirty)      
-    oled_dirty = false;      
-    oled_render();      
 }      
+  
+void af_oled_poll(void) {        
+    if (!oled_ok) return;        
+    // Event-driven: никакого периодического обмена. Каждый вызов только    
+    // пересобирает буферы и сравнивает с прошлым состоянием — I2C идёт    
+    // исключительно при реальном изменении отображаемого.    
+      
+    // Idle = нет передачи и нет декодеров RTTY — крупная полоса на весь экран.      
+    // В CW-фильтре band_lo/hi = f0±bw/2 — крупно показываем реальную полосу.      
+    bool idle = !af_dsp_tt_busy() && !af_dsp_cwtx_busy()      
+             && !af_dsp_rttytx_busy() && !af_dsp_rtty_on();      
+      
+    // В idle строку 0 строит сегментный блок ниже — af_oled_status не вызываем,      
+    // иначе она писала бы "ПРМ lo-hi" поверх сегментов и обе перезаписывали      
+    // бы друг друга -> dirty каждый цикл (постоянный I2C-трафик).      
+    if (!idle)      
+        af_oled_status();                 // строка 0 — всегда актуальная          
+      
+    if (idle) {            
+        // Строка 0: метки на фиксированных позициях — горят или погашены.          
+        // Раскладка: "ПРМ NR NT NB АРУ:N" — погашенная метка = пробелы.          
+        // Кириллица в кодировке буфера (0x80+index):          
+        // П=15 Р=16 М=12 Д=4 Н=13 Т=18 Б=1 А=0 У=19.          
+        bool tx = af_dsp_tx_on();      
+        memset(oled_lines[0], ' ', AF_OLED_COLS);          
+        oled_lines[0][AF_OLED_COLS] = '\0';          
+        uint8_t col = 0;          
+        struct { const char* txt; bool on; } seg[] = {              
+            { tx ? "\x8F\x90\x84" : "\x8F\x90\x8C", true },  // ПРД/ПРМ — одна позиция      
+            { "NR",           af_dsp_nr_on()    },              
+            { "NT",           af_dsp_notch_on() },              
+            { "NB",           af_dsp_nb_on()    },              
+        };              
+        for (uint8_t i = 0; i < sizeof(seg)/sizeof(seg[0]); i++) {              
+            if (seg[i].on) {              
+                for (const char* p = seg[i].txt; *p && col < AF_OLED_COLS; p++)              
+                    oled_lines[0][col++] = *p;              
+            } else {              
+                col += (uint8_t)strlen(seg[i].txt);   // погашена — пропуск позиции              
+            }              
+            if (col < AF_OLED_COLS) col++;            // пробел между метками              
+        }              
+        // Последний сегмент: "АРУ:<agc max>" или "РРУ:<gain>".          
+        // АРУ — потолок усиления (параметр agc max, в CW — cw agc max),          
+        // РРУ — параметр gain. Оба статичны: живое усиление не показываем,          
+        // чтобы не гонять I2C и не плодить «хвосты» цифр при перерисовке.          
+        {                  
+            float g = af_dsp_gain();            
+            if (af_dsp_agc_on())            
+                // agc max хранится как множитель (600 = x600) — показываем как есть,    
+                // без *100: иначе 600*100=60000 обрезается шириной строки до "6000".    
+                g = af_dsp_cw_on() ? af_dsp_cw_agcmax() : af_dsp_agcmax();                
+            char gbuf[12];                  
+            snprintf(gbuf, sizeof(gbuf), "\x80\x90\x93:%u",   // АРУ:N          
+                     (unsigned)(g + 0.5f));                  
+            if (!af_dsp_agc_on()) gbuf[0] = (char)0x90;       // А->Р: РРУ:N          
+            for (const char* p = gbuf; *p && col < AF_OLED_COLS; p++)                  
+                oled_lines[0][col++] = (uint8_t)*p;                  
+        }                  
+        // Событие 1: смена меток — рендерим ТОЛЬКО страницу 0 (128 байт).    
+        // Сравнение по 17 колонкам: цифры gain пишутся в буфер, но не    
+        // вызывают рендер — живое усиление АРУ не гоняет I2C.    
+        bool status_chg = (memcmp(oled_lines[0], oled_status_prev, 17) != 0);    
+        if (status_chg)    
+            memcpy(oled_status_prev, oled_lines[0], AF_OLED_COLS);    
+      
+        // Событие 2: смена полосы — рендерим ТОЛЬКО страницы 1..3 (384 байта).    
+        char big[12];        
+        if (tx)                                   // в TX крупно — полоса TX-тракта      
+            snprintf(big, sizeof(big), "%lu-%lu",        
+                     (unsigned long)af_tx_lo_hz(),        
+                     (unsigned long)af_tx_hi_hz());        
+        else      
+            snprintf(big, sizeof(big), "%lu-%lu",        
+                     (unsigned long)af_dsp_band_lo_hz(),        
+                     (unsigned long)af_dsp_band_hi_hz());        
+        bool big_chg = (strcmp(big, oled_big_prev) != 0);    
+        if (big_chg)    
+            memcpy(oled_big_prev, big, sizeof(big));    
+      
+        if (!oled_big_mode) {               // вход в big — полный рендер    
+            oled_big_mode = true;    
+            oled_render_page0();    
+            oled_render_big_pages(big);    
+        } else {    
+            if (status_chg) oled_render_page0();        // только метки    
+            if (big_chg)    oled_render_big_pages(big); // только цифры    
+        }    
+        return;      
+    }      
+    
+    if (oled_big_mode) {                  // выход из big — принудительный рендер    
+        oled_big_mode = false;    
+        oled_big_prev[0] = '\0';    
+        oled_dirty = true;    
+    }    
+    if (!oled_dirty) return;              // (status сам ставит dirty)        
+    oled_dirty = false;        
+    oled_render();        
+}        
   
 bool af_oled_present(void) { return oled_ok; }  
 
