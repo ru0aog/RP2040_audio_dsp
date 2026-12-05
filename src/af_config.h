@@ -477,3 +477,5 @@
 
 #define AF_BWPOT_CW_HZ          500u        // ширина, при которой включается CW  
 #define AF_BWPOT_CW_HYST        10u         // гистерезис выхода из CW, Гц  
+#define AF_BWPOT_STEP_HYST      20u         // гистерезис применения полосы, Гц на край  
+#define AF_BWPOT_DEBOUNCE       3u          // опросов устойчивого кандидата до применения (~300 мс)  

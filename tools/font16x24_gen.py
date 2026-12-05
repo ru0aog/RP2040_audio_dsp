@@ -21,7 +21,7 @@ HERE         = os.path.dirname(os.path.abspath(__file__))
 FONT_PATH    = os.path.join(HERE, "courbd.ttf")  # Courier New Bold;  
                                                  # "consolab.ttf" — Consolas Bold  
 FONT_SIZE    = 22        # ~H-2; если глифы упираются в края — уменьшите до 20  
-CHARS        = "0123456789-"  
+CHARS        = "0123456789-ЗАПИСЬ"   # 11..16 — буквы для надписи ЗАПИСЬ  
 W, H         = 16, 24    # ширина глифа, высота (3 страницы по 8 px)  
 THRESH       = 128       # порог бинаризации: 96 — жирнее, 160 — тоньше  
 SAVE_PREVIEW = True      # сохранять font_preview.png для проверки глазами  

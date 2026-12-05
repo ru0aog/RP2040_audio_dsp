@@ -97,8 +97,8 @@ static bool     bwpot_on      = AF_BWPOT_ON_DEFAULT;
 static uint32_t bwpot_next_ms = 0;      // время следующего чтения      
 static uint16_t bwpot_ema     = 0xFFFF; // EMA отсчёта, 0xFFFF = не инициализир.      
 static uint16_t bwpot_last    = 0xFFFF; // последнее применённое значение          
-static uint32_t bwpot_lo_applied = 0;   // последняя применённая полоса (для шага 2 Гц)      
-static uint32_t bwpot_hi_applied = 0;    
+static uint32_t bwpot_lo_applied = 0;   // последняя применённая полоса (для шага 5 Гц)          
+static uint32_t bwpot_hi_applied = 0;        
 static bool     bwpot_armed   = false;  // ручка сдвинулась от стартового положения            
 static bool     bwpot_below   = false;  // полоса ниже порога AF_BWPOT_CW_HZ (фронт)        
 static bool     bwpot_cw      = false;  // CW включён именно ручкой (чужой не трогаем)        
@@ -425,11 +425,12 @@ static void key_iambic_poll(void) {
     }    
 }    
 
-// --- Ручка полосы: чтение ADC3 раз в AF_BWPOT_PERIOD_MS, EMA, гистерезис.    
-// Полоса сужается симметрично к AF_BWPOT_CENTER_HZ:    
-//   raw=0 -> AF_FIR_LO..AF_FIR_HI (широкая), raw=4095 -> центр ±40 Гц.      
-// af_capture_read_bwpot возвращает 0xFFFF во время flash-окна — цикл    
-// пропускается, ручка «замирает» до конца записи.    
+// --- Ручка полосы: чтение ADC3 раз в AF_BWPOT_PERIOD_MS, EMA 1/8,    
+// сетка 5 Гц, ресинхронизация applied<->DSP после load/CLI с перевзводом.    
+// Полоса сужается симметрично к AF_BWPOT_CENTER_HZ:      
+//   raw=0 -> AF_FIR_LO..AF_FIR_HI (широкая), raw=4095 -> центр ±40 Гц.        
+// af_capture_read_bwpot возвращает 0xFFFF во время flash-окна — цикл      
+// пропускается, ручка «замирает» до конца записи.      
 static void bwpot_poll(void) {    
     if (!bwpot_on) return;    
     const uint32_t now = millis();    
@@ -454,7 +455,23 @@ static void bwpot_poll(void) {
         bwpot_armed = true;  
         Serial.println("[GPIO] bwpot: engaged");  
     }  
-      
+
+    // Ресинхронизация: полосу изменили не ручкой (load банка, 'band' из CLI,    
+    // выход из CW) — applied расходится с DSP. Без этого первый же опрос    
+    // после load применял бы полосу ручки и срывал загруженную.    
+    // Перевзводим: applied = текущая полоса DSP, armed = false — ручка    
+    // захватит управление только после явного сдвига от текущего положения.    
+    // Только вне CW: в CW af_dsp_band_* возвращают f0±bw/2, а не applied.    
+    if (bwpot_armed && !bwpot_cw && !af_dsp_cw_on()    
+        && (af_dsp_band_lo_hz() != bwpot_lo_applied    
+         || af_dsp_band_hi_hz() != bwpot_hi_applied)) {    
+        bwpot_lo_applied = af_dsp_band_lo_hz();        
+        bwpot_hi_applied = af_dsp_band_hi_hz();        
+        bwpot_last = bwpot_ema;             // новая базовая линия для armed        
+        bwpot_armed = false;        
+        return;                             // этот опрос — только ресинк        
+    }    
+
     // Сужение к центру: lo растёт от AF_FIR_LO_HZ_DEFAULT к центру-40,        
     // hi падает от AF_FIR_HI_HZ_DEFAULT к центру+40 (минимум 80 Гц).        
     const uint32_t ctr = AF_BWPOT_CENTER_HZ;          
@@ -463,19 +480,17 @@ static void bwpot_poll(void) {
     uint32_t hi  = AF_FIR_HI_HZ_DEFAULT            
         - (uint32_t)(((uint64_t)(AF_FIR_HI_HZ_DEFAULT - (ctr + 40u)) * bwpot_ema) / 4095u);                 
     
-    // Округление границ до 2 Гц — чистые значения в пушах, панели и OLED.          
-    // Округление к ближайшему (+1), не вниз — без смещения.          
-    lo = (lo + 1u) / 2u * 2u;            
-    hi = (hi + 1u) / 2u * 2u;                     
-    
-    // Гистерезис по ПОЛОСЕ, не по EMA: применяем, только если хотя бы          
-    // один край сдвинулся на шаг округления (2 Гц). EMA-гистерезис давал          
-    // шаг ~19 Гц на край — отсюда скачки по 10+ Гц вместо 5.          
-    if (lo == bwpot_lo_applied && hi == bwpot_hi_applied)        
-        return;                                   // полоса не изменилась        
-    bwpot_lo_applied = lo;        
-    bwpot_hi_applied = hi;        
-    bwpot_last = bwpot_ema;        
+    // Округление границ до 5 Гц — чистые значения в пушах, панели и OLED.            
+    // Округление к ближайшему (+2), не вниз — без смещения.            
+    lo = (lo + 2u) / 5u * 5u;              
+    hi = (hi + 2u) / 5u * 5u;                       
+      
+    // Применяем при смене округлённого значения — шаг 5 Гц ~7 отсчётов    
+    // АЦП, дребезг вокруг границы фильтрует EMA.    
+    if (lo == bwpot_lo_applied && hi == bwpot_hi_applied)    
+        return;                                   // полоса не изменилась    
+    bwpot_lo_applied = lo;      
+    bwpot_hi_applied = hi;      
   
     // --- Авто-CW: полоса сузилась к AF_BWPOT_CW_HZ -> телеграфный фильтр.    
     // Гистерезис AF_BWPOT_CW_HYST от дребезга на границе.    
@@ -529,14 +544,17 @@ static void bwpot_poll(void) {
     }          
 }            
     
-// Вкл/выкл ручки полосы (CLI 'bw pot'). При включении — перезахват EMA,    
-// чтобы не было скачка от устаревшего значения.    
-void af_gpio_bwpot_set(bool on) {    
-    bwpot_on = on;    
-    if (on) { bwpot_ema = 0xFFFF; bwpot_last = 0xFFFF; bwpot_armed = false;      
-              bwpot_cw = false; bwpot_below = false;    
-              bwpot_lo_applied = bwpot_hi_applied = 0; }          
-    Serial.printf("[GPIO] bwpot=%s\n", on ? "on" : "off");    
+// Вкл/выкл ручки полосы (CLI 'bw pot'). При включении — перезахват EMA,
+// чтобы не было скачка от устаревшего значения.
+void af_gpio_bwpot_set(bool on) {
+    bwpot_on = on;
+    if (on) { bwpot_ema = 0xFFFF; bwpot_last = 0xFFFF; bwpot_armed = false;
+              bwpot_cw = false; bwpot_below = false;
+              // applied = текущая полоса DSP: ресинк не съест первый сдвиг,
+              // ручка захватывает с первого движения.
+              bwpot_lo_applied = af_dsp_band_lo_hz();  
+              bwpot_hi_applied = af_dsp_band_hi_hz(); }  
+    Serial.printf("[GPIO] bwpot=%s\n", on ? "on" : "off");
 }    
 bool af_gpio_bwpot_on(void) { return bwpot_on; }    
     
