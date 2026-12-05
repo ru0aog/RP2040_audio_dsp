@@ -811,7 +811,8 @@ static void p_set_txeq_hi (int32_t v) { af_tx_set_txeq  (2, v); }
 static void p_set_txeqf_lo (int32_t v){ af_tx_set_txeqf (0, (uint32_t)v); }  
 static void p_set_txeqf_mid(int32_t v){ af_tx_set_txeqf (1, (uint32_t)v); }  
 static void p_set_txeqf_hi (int32_t v){ af_tx_set_txeqf (2, (uint32_t)v); }  
-
+static void p_set_key_mode(int32_t v) { af_gpio_key_mode((uint8_t)v); }  // 0..3  
+  
 #define P_SET(fn)  ((void(*)(int32_t))(fn))   // сеттеры u32/bool — совместимы по ABI  
   
 static const af_param_t AF_PARAMS[] = {  
@@ -829,8 +830,9 @@ static const af_param_t AF_PARAMS[] = {
     { "cw dec",      PT_ONOFF, offsetof(af_bank_t, cwdec_on),       P_SET(af_dsp_set_cwdec) },    
     { "cw wpm",      PT_U8,    offsetof(af_bank_t, cw_wpm),         P_SET(cwdec_set_wpm) },    
     { "cw sql",      PT_X100,  offsetof(af_bank_t, cw_sql_x100),    p_set_cw_sql },
-    { "cw agcmax",   PT_X100,  offsetof(af_bank_t, cw_agc_max_x100), p_set_cw_agcmax },  
-    { "rtty",        PT_ONOFF, offsetof(af_bank_t, rtty_on),        P_SET(af_dsp_set_rtty) },  
+    { "cw agcmax",   PT_X100,  offsetof(af_bank_t, cw_agc_max_x100), p_set_cw_agcmax },    
+    { "key mode",    PT_U8,    offsetof(af_bank_t, key_mode),       p_set_key_mode },    
+    { "rtty",        PT_ONOFF, offsetof(af_bank_t, rtty_on),        P_SET(af_dsp_set_rtty) },    
     { "rtty scan",   PT_ONOFF, offsetof(af_bank_t, rtty_scan),      P_SET(rttydec_set_scan) },  
     { "rtty rsid",   PT_ONOFF, offsetof(af_bank_t, rtty_rsid),      P_SET(rttydec_set_rsid) },  
     { "rtty rev",    PT_ONOFF, offsetof(af_bank_t, rtty_rev),       P_SET(rttydec_set_rev) },    
